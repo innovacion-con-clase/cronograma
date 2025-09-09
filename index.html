@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Herramienta de Gestión de Proyectos v3.2</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; padding: 2rem; }
+        [contenteditable]:focus { outline: 2px solid #2dd4bf; background-color: #f0fdfa; border-radius: 4px; }
+        .view-btn { transition: all 0.3s ease-in-out; }
+        .view-btn.active { box-shadow: 0 4px 14px rgba(30, 41, 59, 0.25); transform: translateY(-1px); }
+        .view-btn:not(.active):hover { background-color: #f1f5f9; color: #1e293b; transform: translateY(-2px); }
+        .delete-btn { opacity: 0; transition: opacity 0.3s ease; }
+        .item-container:hover .delete-btn { opacity: 1; }
+        .kanban-column { min-height: 400px; transition: background-color 0.2s ease-out; }
+        .kanban-card { cursor: pointer; transition: all 0.15s ease-in-out; }
+        .kanban-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.12); transform: translateY(-2px); }
+        .kanban-card.dragging { cursor: grabbing; opacity: 0.6; transform: rotate(4deg) scale(1.03); box-shadow: 0 8px 20px rgba(0,0,0,0.2); }
+        .drag-over { background-color: #e0f2f1; border: 2px dashed #99f6e4; }
+        .avatar { width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: bold; color: white; }
+        .notification {
+            padding: 1rem; border-radius: 0.5rem; color: white; font-weight: 600; margin-bottom: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1); transform: translateX(120%); opacity: 0;
+            transition: all 0.5s cubic-bezier(0.68, -0.55, 0.27, 1.55);
+        }
+        .notification.show { transform: translateX(0); opacity: 1; }
+        .kpi-card { transition: all 0.2s ease-in-out; }
+        .kpi-card:hover { transform: translateY(-4px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); }
+    </style>
+</head>
+<body>
+    <div id="notification-area" class="fixed top-5 right-5 z-50"></div>
+    <div class="max-w-7xl mx-auto">
+        <div id="connection-status" class="mb-4 text-sm font-semibold text-gray-500 p-3 rounded-lg border border-gray-300 bg-gray-50">Iniciando...</div>
+        <div id="team-management" class="mb-6 bg-white p-6 rounded-xl shadow-sm border border-slate-200"></div>
+        <div class="mb-6 bg-white p-2 rounded-xl shadow-sm inline-flex gap-2 flex-wrap">
+            <button id="view-btn-dashboard" class="view-btn font-semibold py-2 px-4 rounded-lg">Panel Principal</button>
+            <button id="view-btn-gantt" class="view-btn font-semibold py-2 px-4 rounded-lg">Cronograma (Gantt)</button>
+            <button id="view-btn-kanban" class="view-btn font-semibold py-2 px-4 rounded-lg">Tablero Kanban</button>
+        </div>
+        <div id="dashboard-view"></div>
+        <div id="gantt-view" class="hidden"></div>
+        <div id="kanban-view" class="hidden"></div>
+    </div>
+
+    <!-- Modal for Task Details -->
+    <div id="task-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-lg flex flex-col" style="max-height: 90vh;">
+            <h3 id="modal-task-name" class="text-xl font-bold mb-4 text-slate-800 flex-shrink-0">Task Name</h3>
+            <div class="flex-grow overflow-y-auto pr-2">
+                <h4 class="text-md font-semibold text-slate-700 mb-2">Historial de Actividad</h4>
+                <div id="modal-activity-log" class="space-y-2 max-h-64 overflow-y-auto bg-slate-50 p-2 rounded border"></div>
+                <div class="mt-2 flex gap-2">
+                    <input type="text" id="modal-new-activity" class="w-full p-2 border rounded text-sm" placeholder="Añadir nueva actividad o comentario...">
+                    <button id="modal-add-activity-btn" class="bg-green-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-green-700 transition">Añadir</button>
+                </div>
+            </div>
+            <div class="mt-6 flex justify-end gap-2 border-t pt-4 flex-shrink-0">
+                <button id="modal-cancel-btn" class="bg-slate-200 text-slate-800 font-semibold py-2 px-4 rounded-lg hover:bg-slate-300 transition">Cerrar</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Modal for Email Notification -->
+    <div id="notification-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-lg shadow-xl p-6 w-full max-w-md">
+             <div class="flex items-center gap-4">
+                 <div class="bg-blue-100 p-3 rounded-full">
+                     <svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                 </div>
+                 <div>
+                     <h3 class="text-lg font-bold text-slate-800">Notificar Asignación</h3>
+                     <p class="text-sm text-slate-600 mt-1">Se ha asignado la tarea <strong id="noti-task-name" class="text-slate-800"></strong> a <strong id="noti-assignee-name" class="text-slate-800"></strong>.</p>
+                 </div>
+             </div>
+             <div class="mt-6 flex justify-end gap-3">
+                 <button id="noti-close-btn" class="bg-slate-200 text-slate-800 font-semibold py-2 px-4 rounded-lg hover:bg-slate-300 transition">Cerrar</button>
+                 <a id="noti-mailto-link" href="#" target="_blank" class="bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition flex items-center gap-2">
+                     Enviar Correo
+                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
+                 </a>
+             </div>
+        </div>
+    </div>
+
+
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot, setDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+        // ====================================================================================
+        // FIREBASE CONFIGURATION (Updated with provided credentials)
+        // ====================================================================================
+        
+        const firebaseConfig = {
+            apiKey: "AIzaSyAGy04wVBHv8PODoAN9ZtkckZC57vVjTCo",
+            authDomain: "cronograma-4c682.firebaseapp.com",
+            projectId: "cronograma-4c682",
+            storageBucket: "cronograma-4c682.firebasestorage.app",
+            messagingSenderId: "760096923151",
+            appId: "1:760096923151:web:7a4379d341aff6506dcd7a",
+            measurementId: "G-PZ3FNQ36MW"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        setLogLevel('debug');
+        // NOTE: Since we are using a static config, the data path is now also static.
+        // This requires updating your Firebase security rules. See the new rules file.
+        const projectDocRef = doc(db, "projects", "main_project");
+
+        // ====================================================================================
+        // APPLICATION LOGIC (ENCAPSULATED)
+        // ====================================================================================
+        
+        const App = {
+            state: {
+                ganttData: [],
+                teamData: [],
+                projectWeeks: 16,
+                projectCurrentWeek: 1,
+                charts: { tasksByStatus: null, tasksByAssignee: null },
+                isConnected: false,
+                saveTimeout: null,
+                currentView: 'dashboard',
+                currentEditingIndex: null,
+            },
+            constants: {
+                UNASSIGNED: "Sin asignar",
+                SAVE_DEBOUNCE_MS: 750,
+            },
+            methods: {},
+            utils: {},
+            init: async function() {
+                await this.methods.startApp();
+            }
+        };
+
+        // --- UTILITY FUNCTIONS ---
+        App.utils.debounce = (func, delay) => {
+            return (...args) => {
+                clearTimeout(App.state.saveTimeout);
+                App.state.saveTimeout = setTimeout(() => func.apply(this, args), delay);
+            };
+        };
+        App.utils.getInitials = (name) => {
+            if (!name || name === App.constants.UNASSIGNED) return 'SA';
+            const names = name.split(' ');
+            return (names.length > 1 ? `${names[0][0]}${names[names.length - 1][0]}` : name.substring(0, 2)).toUpperCase();
+        };
+        App.utils.getColorForName = (name) => {
+            if (!name) return 'bg-gray-400';
+            let hash = 0;
+            for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+            const colors = ['bg-red-500', 'bg-green-500', 'bg-blue-500', 'bg-yellow-500', 'bg-purple-500', 'bg-pink-500', 'bg-indigo-500'];
+            return colors[Math.abs(hash) % colors.length];
+        };
+        App.utils.isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+
+        // --- CORE LOGIC ---
+        App.methods.startApp = async function() {
+            const statusEl = document.getElementById('connection-status');
+            try {
+                statusEl.textContent = 'Conectando... (Paso 1/2: Autenticando)';
+                await signInAnonymously(auth);
+                statusEl.textContent = 'Conectando... (Paso 2/2: Sincronizando Datos)';
+                this.listenForProjectChanges();
+                this.initializeEventListeners();
+            } catch (error) {
+                App.state.isConnected = false;
+                console.error("Error initializing app: ", error);
+                let errorMessage = `<strong>Error de Conexión:</strong> Revisa tu conexión y configuración.`;
+                if (error.code === 'auth/operation-not-allowed') errorMessage = `<strong>Error de Autenticación:</strong> El inicio de sesión anónimo no está habilitado.`;
+                if (error.code === 'permission-denied') errorMessage = `<strong>Error de Permisos:</strong> Acceso denegado a Firestore. Revisa tus reglas de seguridad.`;
+                statusEl.innerHTML = `${errorMessage} <br><small>Código: ${error.code || 'UNKNOWN'}</small>`;
+                statusEl.className = 'mb-4 text-sm font-semibold text-red-800 p-3 rounded-lg border border-red-300 bg-red-50';
+            } finally {
+                this.showView(App.state.currentView);
+            }
+        };
+        App.methods.saveDataToFirestore = async function() {
+            if (!App.state.isConnected) return;
+            try {
+                const dataToSave = {
+                    tasks: App.state.ganttData,
+                    team: App.state.teamData,
+                    weeks: App.state.projectWeeks,
+                    currentWeek: App.state.projectCurrentWeek,
+                };
+                await setDoc(projectDocRef, dataToSave);
+                const statusEl = document.getElementById('connection-status');
+                statusEl.textContent = '¡Cambios guardados!';
+                statusEl.className = 'mb-4 text-sm font-semibold text-green-800 p-3 rounded-lg border border-green-300 bg-green-50';
+                setTimeout(() => {
+                    if (App.state.isConnected) statusEl.textContent = 'Conectado a Firebase (Tiempo Real)';
+                }, 2000);
+            } catch (error) {
+                console.error("Error saving to Firestore: ", error);
+            }
+        };
+        App.methods.debouncedSave = App.utils.debounce(App.methods.saveDataToFirestore, App.constants.SAVE_DEBOUNCE_MS);
+        App.methods.requestSave = function() {
+            const statusEl = document.getElementById('connection-status');
+            statusEl.textContent = 'Guardando cambios...';
+            statusEl.className = 'mb-4 text-sm font-semibold text-blue-800 p-3 rounded-lg border border-blue-300 bg-blue-50';
+            this.debouncedSave();
+        };
+        App.methods.listenForProjectChanges = function() {
+            onSnapshot(projectDocRef, (docSnap) => {
+                App.state.isConnected = true;
+                document.getElementById('connection-status').textContent = 'Conectado a Firebase (Tiempo Real)';
+                document.getElementById('connection-status').className = 'mb-4 text-sm font-semibold text-green-800 p-3 rounded-lg border border-green-300 bg-green-50';
+                if (docSnap.exists()) {
+                    const data = docSnap.data();
+                    App.state.ganttData = data.tasks || [];
+                    App.state.teamData = data.team || [];
+                    App.state.projectWeeks = data.weeks || 16;
+                    App.state.projectCurrentWeek = data.currentWeek || 1;
+                } else {
+                    App.state.ganttData = [{ name: "Análisis de Requisitos", start: 1, end: 2, progress: 100, assignee: "Ana P. Ortiz", activityLog: [], isArchived: false }];
+                    App.state.teamData = [{ id: '1', name: 'Ana P. Ortiz', email: 'ana@example.com', role: 'P.O' }];
+                    this.saveDataToFirestore();
+                }
+                this.reRenderAllViews();
+            }, (error) => {
+                 App.state.isConnected = false;
+                console.error("Firestore listener error: ", error);
+                const statusEl = document.getElementById('connection-status');
+                statusEl.innerHTML = `<strong>Error de Sincronización:</strong> Permisos insuficientes para leer datos. Revisa tus reglas de seguridad. <br><small>Código: ${error.code}</small>`;
+                statusEl.className = 'mb-4 text-sm font-semibold text-red-800 p-3 rounded-lg border border-red-300 bg-red-50';
+            });
+        };
+        App.methods.reRenderAllViews = function() {
+            this.renderTeam();
+            this.renderGantt();
+            this.renderKanban();
+            this.renderDashboard();
+        };
+        App.methods.showView = function(viewName) {
+             App.state.currentView = viewName;
+            ['dashboard', 'gantt', 'kanban'].forEach(view => {
+                document.getElementById(`${view}-view`).classList.toggle('hidden', view !== viewName);
+            });
+            document.querySelectorAll('.view-btn').forEach(btn => {
+                const isActive = btn.id === `view-btn-${viewName}`;
+                btn.classList.toggle('active', isActive);
+                btn.classList.toggle('bg-slate-800', isActive);
+                btn.classList.toggle('text-white', isActive);
+            });
+        };
+        App.methods.showNotification = function(message, type = 'error') {
+             const area = document.getElementById('notification-area');
+            const notif = document.createElement('div');
+            const bgColor = type === 'warning' ? 'bg-yellow-500' : 'bg-red-500';
+            notif.className = `notification ${bgColor}`;
+            notif.textContent = message;
+            area.appendChild(notif);
+            setTimeout(() => { notif.classList.add('show'); }, 10);
+            setTimeout(() => {
+                notif.classList.remove('show');
+                setTimeout(() => { area.removeChild(notif); }, 500);
+            }, 4000);
+        };
+
+        // --- UI RENDERING ---
+        App.methods.renderTeam = function() {
+            const container = document.getElementById('team-management');
+            const membersHtml = App.state.teamData.map(member => `
+                <div class="item-container flex items-center justify-between bg-slate-100 px-3 py-2 rounded-lg">
+                    <div class="flex items-center gap-3">
+                        <div class="avatar ${App.utils.getColorForName(member.name)}">${App.utils.getInitials(member.name)}</div>
+                        <div>
+                            <p class="text-sm font-semibold text-slate-800">${member.name}</p>
+                            <p class="text-xs font-medium text-slate-500 bg-slate-200 px-2 py-0.5 rounded-full inline-block">${member.role}</p>
+                        </div>
+                    </div>
+                    <button class="delete-btn text-red-500 font-bold text-lg" data-action="remove-member" data-id="${member.id}">×</button>
+                </div>
+            `).join('');
+
+            container.innerHTML = `
+                <h3 class="text-lg font-bold text-gray-800 mb-4">Equipo del Proyecto</h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                        <label class="text-sm font-medium text-gray-700 block mb-2">Añadir Miembro</label>
+                        <div class="space-y-3">
+                            <input type="text" id="new-member-name" class="w-full p-2 border rounded-lg text-sm" placeholder="Nombre completo">
+                            <input type="email" id="new-member-email" class="w-full p-2 border rounded-lg text-sm" placeholder="Correo electrónico">
+                            <select id="new-member-role" class="w-full p-2 border rounded-lg text-sm bg-white">
+                                <option>Developer</option><option>Scrum Master</option><option>P.O</option>
+                            </select>
+                            <button data-action="add-member" class="w-full bg-blue-600 text-white font-semibold py-2 px-4 rounded-lg hover:bg-blue-700 transition">Añadir al Equipo</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="text-sm font-medium text-gray-700 block mb-2">Miembros Actuales</label>
+                        <div class="space-y-2">${membersHtml || '<p class="text-sm text-slate-500">No hay miembros.</p>'}</div>
+                    </div>
+                </div>`;
+        };
+        App.methods.renderGantt = function() {
+            const container = document.getElementById('gantt-view');
+            const weeks = App.state.projectWeeks;
+            const activeTasks = App.state.ganttData.filter(task => !task.isArchived);
+            const headerHtml = [...Array(weeks)].map((_, i) => `<div class="p-1">${i + 1}</div>`).join('');
+            const rowsHtml = activeTasks.map(activity => {
+                const originalIndex = App.state.ganttData.findIndex(t => t.name === activity.name && t.start === activity.start);
+                const duration = activity.end - activity.start + 1;
+                const offset = activity.start - 1;
+                const barHtml = `<div class="absolute h-full bg-teal-200 rounded" style="left: ${offset/weeks*100}%; width: ${duration > 0 ? (duration/weeks*100) : (1/weeks*100)}%;"><div id="progress-bar-${originalIndex}" class="h-full bg-teal-500 rounded" style="width: ${activity.progress}%;"></div></div>`;
+                const assigneeOptions = [App.constants.UNASSIGNED, ...App.state.teamData.map(m => m.name)].map(name => `<option value="${name}" ${activity.assignee === name ? 'selected' : ''}>${name}</option>`).join('');
+                return `
+                    <div class="border-b border-slate-200 py-2 group">
+                        <div class="grid grid-cols-12 gap-2 items-center">
+                            <div class="col-span-3 text-sm flex items-center item-container">
+                                <button class="delete-btn text-rose-500 mr-2 font-bold" data-action="remove-task" data-index="${originalIndex}">x</button>
+                                <span contenteditable="true" data-action="update-task-blur" data-field="name" data-index="${originalIndex}">${activity.name}</span>
+                            </div>
+                            <div class="col-span-9 h-8 relative bg-slate-100 rounded">${barHtml}</div>
+                        </div>
+                        <div class="grid grid-cols-12 gap-2 mt-2">
+                            <div class="col-span-3"></div>
+                            <div class="col-span-9 flex flex-wrap justify-between items-center gap-4">
+                                <div><label class="text-xs">Responsable:</label> <select data-action="update-task" data-field="assignee" data-index="${originalIndex}" class="p-1 border rounded text-xs">${assigneeOptions}</select></div>
+                                <div><label class="text-xs">Inicio (S):</label> <input type="number" min="1" max="${weeks}" value="${activity.start}" data-action="update-task" data-field="start" data-index="${originalIndex}" class="w-16 p-1 border rounded text-xs"></div>
+                                <div><label class="text-xs">Fin (S):</label> <input type="number" min="1" max="${weeks}" value="${activity.end}" data-action="update-task" data-field="end" data-index="${originalIndex}" class="w-16 p-1 border rounded text-xs"></div>
+                                <div class="flex-grow flex items-center gap-2"><label class="text-xs">Progreso:</label> <input type="range" min="0" max="100" value="${activity.progress}" oninput="this.nextElementSibling.textContent = this.value + '%'; document.getElementById('progress-bar-${originalIndex}').style.width = this.value + '%';" data-action="update-task-range" data-field="progress" data-index="${originalIndex}" class="w-full"><span class="text-xs font-semibold w-10 text-right">${activity.progress}%</span></div>
+                            </div>
+                        </div>
+                    </div>`;
+            }).join('');
+             container.innerHTML = `
+                <div class="bg-white p-6 md:p-8 rounded-xl shadow-lg border border-slate-200">
+                     <div class="flex flex-wrap justify-between items-center mb-4 gap-4">
+                         <h3 class="text-xl font-bold text-gray-800">Cronograma del Proyecto</h3>
+                         <div><label class="text-sm">Duración (Semanas): <input type="number" id="project-weeks" min="4" max="52" value="${weeks}" class="w-20 p-1 border rounded text-sm text-center"></label></div>
+                     </div>
+                    <div class="overflow-x-auto pb-4"><div style="min-width: 1100px;">
+                        <div class="grid grid-cols-12 gap-2 text-center text-xs font-bold text-slate-500 mb-2">
+                           <div class="col-span-3 pl-8 text-left">Actividad</div><div class="col-span-9 grid" style="grid-template-columns: repeat(${weeks}, minmax(0, 1fr));">${headerHtml}</div>
+                        </div><div class="space-y-1">${rowsHtml}</div>
+                    </div></div>
+                    <div class="mt-4 text-right"><button data-action="add-task" class="bg-teal-600 text-white font-semibold py-1 px-3 rounded-lg hover:bg-teal-700 transition text-sm">+ Añadir Actividad</button></div>
+                </div>`;
+        };
+        App.methods.renderKanban = function() {
+            const container = document.getElementById('kanban-view');
+            const columns = {
+                todo: { title: "Por Hacer", tasks: [], color: "bg-red-100", textColor: "text-red-800" },
+                inprogress: { title: "En Progreso", tasks: [], color: "bg-amber-100", textColor: "text-amber-800" },
+                done: { title: "Hecho", tasks: [], color: "bg-green-100", textColor: "text-green-800" },
+                archived: { title: "Archivado", tasks: [], color: "bg-slate-200", textColor: "text-slate-600"}
+            };
+            App.state.ganttData.forEach((task, index) => {
+                const taskWithIndex = { ...task, originalIndex: index };
+                if (task.isArchived) columns.archived.tasks.push(taskWithIndex);
+                else if (task.progress === 100) columns.done.tasks.push(taskWithIndex);
+                else if (task.progress > 0) columns.inprogress.tasks.push(taskWithIndex);
+                else columns.todo.tasks.push(taskWithIndex);
+            });
+            container.innerHTML = `
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                ${Object.entries(columns).map(([key, col]) => `
+                    <div id="col-${key}" data-status="${key}" class="kanban-column bg-slate-100 p-4 rounded-xl">
+                        <h3 class="font-bold text-lg mb-4 ${col.textColor} flex items-center justify-between">
+                            ${col.title}
+                            <span class="text-sm font-semibold ${col.color} px-2 py-1 rounded-full">${col.tasks.length}</span>
+                        </h3>
+                        <div class="space-y-3">
+                            ${col.tasks.map(task => `
+                                <div class="kanban-card bg-white p-3 rounded-lg shadow-sm border" draggable="true" data-task-index="${task.originalIndex}" data-action="open-task-details">
+                                    <p class="font-medium text-slate-800">${task.name}</p>
+                                    <div class="flex items-center mt-2">
+                                        <div class="avatar ${App.utils.getColorForName(task.assignee)}">${App.utils.getInitials(task.assignee)}</div>
+                                        <span class="text-xs text-slate-500 ml-2">${task.assignee || App.constants.UNASSIGNED}</span>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>`;
+            this.addKanbanEventListeners();
+        };
+        App.methods.renderDashboard = function() {
+            const container = document.getElementById('dashboard-view');
+            const activeTasks = App.state.ganttData.filter(t => !t.isArchived);
+            const totalProgress = activeTasks.reduce((sum, task) => sum + (task.progress || 0), 0);
+            const overallProgress = activeTasks.length > 0 ? Math.round(totalProgress / activeTasks.length) : 0;
+            const overdueTasks = activeTasks.filter(t => t.end < App.state.projectCurrentWeek && t.progress < 100).length;
+            
+            container.innerHTML = `
+                <div class="bg-white p-6 rounded-xl shadow-lg border border-slate-200 mb-6">
+                    <div class="flex flex-wrap justify-between items-center gap-4">
+                        <h3 class="text-xl font-bold text-gray-800">Panel Principal del Proyecto</h3>
+                        <div><label class="text-sm font-medium">Semana Actual: <input type="number" id="project-current-week" min="1" max="${App.state.projectWeeks}" value="${App.state.projectCurrentWeek}" class="w-20 p-1 border rounded text-sm text-center"></label></div>
+                    </div>
+                    <div class="mt-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <div class="kpi-card bg-blue-50 border border-blue-200 p-4 rounded-lg text-center">
+                            <h4 class="text-sm font-semibold text-blue-800">Progreso General</h4>
+                            <p class="text-3xl font-bold text-blue-900 mt-2">${overallProgress}%</p>
+                        </div>
+                        <div class="kpi-card bg-green-50 border border-green-200 p-4 rounded-lg text-center">
+                            <h4 class="text-sm font-semibold text-green-800">Tareas Activas</h4>
+                            <p class="text-3xl font-bold text-green-900 mt-2">${activeTasks.length}</p>
+                        </div>
+                         <div class="kpi-card ${overdueTasks > 0 ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-200'} p-4 rounded-lg text-center">
+                            <h4 class="text-sm font-semibold ${overdueTasks > 0 ? 'text-red-800' : 'text-slate-800'}">Tareas Atrasadas</h4>
+                            <p class="text-3xl font-bold ${overdueTasks > 0 ? 'text-red-900' : 'text-slate-900'} mt-2">${overdueTasks}</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    <div class="bg-white p-6 rounded-xl shadow-sm border"><h3 class="text-lg font-bold text-gray-800 mb-4">Tareas Activas por Estado</h3><div class="h-64 md:h-80"><canvas id="tasksByStatusChart"></canvas></div></div>
+                    <div class="bg-white p-6 rounded-xl shadow-sm border"><h3 class="text-lg font-bold text-gray-800 mb-4">Tareas Activas por Responsable</h3><div class="h-64 md:h-80"><canvas id="tasksByAssigneeChart"></canvas></div></div>
+                </div>`;
+            this.renderTasksByStatusChart();
+            this.renderTasksByAssigneeChart();
+        };
+        App.methods.renderTasksByStatusChart = function() { 
+            const ctx = document.getElementById('tasksByStatusChart')?.getContext('2d');
+            if (!ctx) return;
+            if (App.state.charts.tasksByStatus) App.state.charts.tasksByStatus.destroy();
+            const activeTasks = App.state.ganttData.filter(t => !t.isArchived);
+            const counts = activeTasks.reduce((acc, t) => {
+                if (t.progress === 100) acc.done++;
+                else if (t.progress > 0) acc.inprogress++;
+                else acc.todo++;
+                return acc;
+            }, { todo: 0, inprogress: 0, done: 0 });
+            App.state.charts.tasksByStatus = new Chart(ctx, { 
+                   type: 'doughnut', data: { labels: ['Por Hacer', 'En Progreso', 'Hecho'], datasets: [{ data: [counts.todo, counts.inprogress, counts.done], backgroundColor: ['#f87171', '#fbbf24', '#4ade80'], borderColor: '#ffffff', borderWidth: 4, }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }
+            });
+        };
+        App.methods.renderTasksByAssigneeChart = function() { 
+            const ctx = document.getElementById('tasksByAssigneeChart')?.getContext('2d');
+            if (!ctx) return;
+            if (App.state.charts.tasksByAssignee) App.state.charts.tasksByAssignee.destroy();
+            const activeTasks = App.state.ganttData.filter(t => !t.isArchived);
+            const assigneeCounts = activeTasks.reduce((acc, task) => {
+                const assignee = task.assignee || App.constants.UNASSIGNED;
+                acc[assignee] = (acc[assignee] || 0) + 1;
+                return acc;
+            }, {});
+            App.state.charts.tasksByAssignee = new Chart(ctx, { 
+                   type: 'bar', data: { labels: Object.keys(assigneeCounts), datasets: [{ label: 'Nº de Tareas', data: Object.values(assigneeCounts), backgroundColor: '#2dd4bf', borderRadius: 4, }] }, options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { stepSize: 1 } } } }
+            });
+        };
+        
+        // --- USER ACTION HANDLERS ---
+        App.methods.addTeamMember = function() {
+            const nameInput = document.getElementById('new-member-name');
+            const emailInput = document.getElementById('new-member-email');
+            const roleSelect = document.getElementById('new-member-role');
+            const name = nameInput.value.trim();
+            const email = emailInput.value.trim();
+            const role = roleSelect.value;
+
+            if (!name || !email || !role) return this.showNotification('Todos los campos son requeridos.', 'warning');
+            if (!App.utils.isValidEmail(email)) return this.showNotification('Por favor, introduce un correo válido.', 'warning');
+            if (App.state.teamData.some(m => m.name === name || m.email === email)) return this.showNotification('Ya existe un miembro con ese nombre o correo.', 'warning');
+            
+            App.state.teamData.push({ id: Date.now().toString(), name, email, role });
+            nameInput.value = '';
+            emailInput.value = '';
+            this.requestSave();
+        };
+        App.methods.addGanttActivity = function() {
+            const lastActivity = App.state.ganttData.filter(t=>!t.isArchived).pop() || { end: 0 };
+            App.state.ganttData.push({ 
+                name: "Nueva Actividad", start: lastActivity.end + 1, end: lastActivity.end + 1, progress: 0, 
+                assignee: App.constants.UNASSIGNED, activityLog: [], isArchived: false,
+            });
+            this.requestSave();
+        };
+        App.methods.updateGanttActivity = function(index, field, value) {
+            const task = App.state.ganttData[index];
+            const oldAssignee = task.assignee;
+             if (field === 'name' || field === 'assignee') task[field] = value;
+            else { 
+                const numericValue = parseInt(value, 10);
+                if (isNaN(numericValue)) return;
+                if (field === 'start' && numericValue > task.end) { this.showNotification('La semana de inicio no puede ser posterior a la de fin.', 'warning'); return this.reRenderAllViews(); }
+                if (field === 'end' && numericValue < task.start) { this.showNotification('La semana de fin no puede ser anterior a la de inicio.', 'warning'); return this.reRenderAllViews(); }
+                task[field] = numericValue;
+            }
+
+            if (field === 'assignee' && value !== oldAssignee && value !== App.constants.UNASSIGNED) {
+                this.showAssignmentNotification(index, value);
+            }
+            this.requestSave();
+        };
+        App.methods.updateTaskStatusFromKanban = function(taskIndex, newStatus) {
+            const task = App.state.ganttData[taskIndex];
+            if (newStatus === 'archived') {
+                task.isArchived = true;
+            } else {
+                task.isArchived = false;
+                if (newStatus === 'done') task.progress = 100;
+                else if (newStatus === 'inprogress' && task.progress === 0) task.progress = 50;
+                else if (newStatus === 'todo') task.progress = 0;
+            }
+            this.requestSave();
+        };
+        App.methods.showAssignmentNotification = function(taskIndex, assigneeName) {
+            const task = App.state.ganttData[taskIndex];
+            const member = App.state.teamData.find(m => m.name === assigneeName);
+            if (!task || !member || !member.email) return;
+
+            document.getElementById('noti-task-name').textContent = task.name;
+            document.getElementById('noti-assignee-name').textContent = member.name;
+            const subject = encodeURIComponent(`Nueva tarea asignada: ${task.name}`);
+            const body = encodeURIComponent(`Hola ${member.name.split(' ')[0]},\n\nSe te ha asignado una nueva tarea en el proyecto.\n\nTarea: ${task.name}\nSemana de Fin: ${task.end}\n\nRevisa el tablero para más detalles.`);
+            document.getElementById('noti-mailto-link').href = `mailto:${member.email}?subject=${subject}&body=${body}`;
+            document.getElementById('notification-modal').classList.remove('hidden');
+        };
+        
+        App.methods.removeTeamMember = function(id) { 
+            const memberName = App.state.teamData.find(m => m.id === id)?.name;
+            App.state.teamData = App.state.teamData.filter(m => m.id !== id); 
+            // Unassign tasks from removed member
+            App.state.ganttData.forEach(task => {
+                if (task.assignee === memberName) {
+                    task.assignee = App.constants.UNASSIGNED;
+                }
+            });
+            this.requestSave(); 
+        };
+        App.methods.removeGanttActivity = function(index) { App.state.ganttData.splice(index, 1); this.requestSave(); };
+        App.methods.openTaskDetails = function(index) { 
+            App.state.currentEditingIndex = index;
+            const task = App.state.ganttData[index];
+            if (!task) return;
+            document.getElementById('modal-task-name').textContent = task.name;
+            this.renderActivityLog(task.activityLog || []);
+            document.getElementById('task-modal').classList.remove('hidden'); 
+        };
+        App.methods.closeTaskDetails = function() { 
+            document.getElementById('task-modal').classList.add('hidden'); 
+            App.state.currentEditingIndex = null;
+        };
+        App.methods.renderActivityLog = function(log) { 
+            const logContainer = document.getElementById('modal-activity-log');
+            logContainer.innerHTML = log.map((entry, index) => `
+                <div class="text-sm p-2 bg-white rounded border flex justify-between items-center">
+                    <div>
+                        <p class="text-slate-800">${entry.text}</p>
+                        <p class="text-xs text-slate-400">${new Date(entry.timestamp).toLocaleString()}</p>
+                    </div>
+                    <button class="text-red-400 hover:text-red-600 font-bold" data-action="delete-activity" data-log-index="${index}">×</button>
+                </div>
+            `).join('') || `<p class="text-sm text-slate-500 p-2">No hay actividad registrada.</p>`;
+        };
+        App.methods.addActivity = function() {
+            const task = App.state.ganttData[App.state.currentEditingIndex];
+            const input = document.getElementById('modal-new-activity');
+            if (!task || !input.value.trim()) return;
+            if (!task.activityLog) task.activityLog = [];
+            task.activityLog.unshift({ text: input.value.trim(), timestamp: Date.now() });
+            input.value = '';
+            this.renderActivityLog(task.activityLog);
+            this.requestSave();
+        };
+        App.methods.deleteActivity = function(logIndex) { 
+            const task = App.state.ganttData[App.state.currentEditingIndex];
+            if (!task || !task.activityLog) return;
+            task.activityLog.splice(logIndex, 1);
+            this.renderActivityLog(task.activityLog);
+            this.requestSave();
+        };
+
+        // --- EVENT LISTENERS ---
+        App.methods.initializeEventListeners = function() {
+            document.body.addEventListener('click', e => {
+                const target = e.target.closest('[data-action]');
+                if(!target) return;
+                const { action } = target.dataset;
+                const taskIndex = parseInt(target.closest('[data-task-index]')?.dataset.taskIndex || target.dataset.index, 10);
+                
+                const actions = {
+                    'add-member': () => this.addTeamMember(),
+                    'remove-member': () => this.removeTeamMember(target.dataset.id),
+                    'add-task': () => this.addGanttActivity(),
+                    'remove-task': () => this.removeGanttActivity(taskIndex),
+                    'open-task-details': () => this.openTaskDetails(taskIndex),
+                    'delete-activity': () => this.deleteActivity(parseInt(target.dataset.logIndex, 10)),
+                };
+                if(actions[action]) actions[action]();
+            });
+
+            document.querySelectorAll('.view-btn').forEach(btn => btn.addEventListener('click', () => this.showView(btn.id.split('-')[2])));
+
+            document.getElementById('modal-cancel-btn').addEventListener('click', () => this.closeTaskDetails());
+            document.getElementById('modal-add-activity-btn').addEventListener('click', () => this.addActivity());
+            document.getElementById('noti-close-btn').addEventListener('click', () => document.getElementById('notification-modal').classList.add('hidden'));
+
+            document.body.addEventListener('change', e => {
+                 if (e.target.dataset.action === 'update-task') {
+                     this.updateGanttActivity(parseInt(e.target.dataset.index, 10), e.target.dataset.field, e.target.value);
+                 } else if (e.target.id === 'project-weeks' || e.target.id === 'project-current-week') {
+                     const isCurrent = e.target.id === 'project-current-week';
+                     const value = parseInt(e.target.value, 10);
+                     const prop = isCurrent ? 'projectCurrentWeek' : 'projectWeeks';
+                     App.state[prop] = value;
+                     this.requestSave();
+                 }
+            });
+            
+            document.body.addEventListener('input', e => {
+                if (e.target.dataset.action === 'update-task-range') {
+                   this.updateGanttActivity(parseInt(e.target.dataset.index, 10), e.target.dataset.field, e.target.value);
+                }
+            });
+
+            document.body.addEventListener('blur', e => { if (e.target.isContentEditable) this.updateGanttActivity(parseInt(e.target.dataset.index, 10), e.target.dataset.field, e.target.innerText); }, true);
+            document.body.addEventListener('keydown', e => {
+                if (e.key === 'Enter' && (e.target.id === 'new-member-name' || e.target.id === 'new-member-email')) { e.preventDefault(); this.addTeamMember(); }
+                if (e.key === 'Enter' && e.target.id === 'modal-new-activity') { e.preventDefault(); this.addActivity(); }
+                if (e.key === 'Escape') { this.closeTaskDetails(); document.getElementById('notification-modal').classList.add('hidden'); }
+            });
+        };
+        App.methods.addKanbanEventListeners = function() { 
+            document.querySelectorAll('.kanban-card').forEach(card => {
+                card.addEventListener('dragstart', e => { e.target.classList.add('dragging'); e.dataTransfer.setData('text/plain', e.target.dataset.taskIndex); });
+                card.addEventListener('dragend', e => e.target.classList.remove('dragging'));
+            });
+            document.querySelectorAll('.kanban-column').forEach(column => {
+                column.addEventListener('dragover', e => { e.preventDefault(); column.classList.add('drag-over'); });
+                column.addEventListener('dragleave', () => column.classList.remove('drag-over'));
+                column.addEventListener('drop', e => {
+                    e.preventDefault(); column.classList.remove('drag-over');
+                    const taskIndex = parseInt(e.dataTransfer.getData('text/plain'), 10);
+                    const newStatus = column.dataset.status;
+                    this.updateTaskStatusFromKanban(taskIndex, newStatus);
+                });
+            });
+        };
+
+        // Start the application
+        App.init();
+    </script>
+</body>
+</html>
+
